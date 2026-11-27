@@ -41,8 +41,10 @@ def main():
         mask = delta.point(lambda d: 255 if d > args.threshold else 0)
         if args.diff:
             zero = Image.new('L', delta.size)
-            hot = Image.merge('RGB', (delta.point(lambda d: min(255, d * 8)), zero, zero))
-            preview = Image.composite(hot, before.point(lambda v: v // 4), mask)
+            amplified = delta.point([min(255, v * 8) for v in range(256)])
+            hot = Image.merge('RGB', (amplified, zero, zero))
+            dimmed = before.point([v // 4 for v in range(256)] * 3)
+            preview = Image.composite(hot, dimmed, mask)
             with args.diff.open('xb') as out:
                 preview.save(out, format='PNG')
         print(json.dumps({'width': before.width, 'height': before.height,
