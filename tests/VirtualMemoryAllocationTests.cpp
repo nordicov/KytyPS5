@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <semaphore>
 #include <string>
 #include <thread>
@@ -3867,6 +3868,40 @@ struct AmmCommandBuffer {
 	}
 };
 
+void TestAmmSubmitFailureStderr() {
+	using namespace Libs::LibKernel::Memory;
+	const char* test = "AmmSubmitFailureStderr";
+	Check(test, Log::IsSilent(), "guest logging must be silent");
+	AmmCommandBuffer commands(test);
+	const auto unmap = commands.Find<int(KYTY_SYSV_ABI*)(void*, uint64_t, uint64_t)>("M-VFI2DJWQA");
+	CheckOk(test, unmap(commands.header.data(), kExtendedMemoryBase, SceKernelPageSize), "append unmap");
+	testing::internal::CaptureStderr();
+	const auto success = commands.Submit();
+	const auto success_log = testing::internal::GetCapturedStderr();
+	Check(test, success.result == OK && success.error_offset == 0, "successful AMM completion changed");
+	Check(test, success_log.empty(), "successful AMM command wrote to stderr");
+
+	// Aligned, so append accepts it; outside the AMM aperture, so execution rejects it.
+	constexpr uint64_t outside = kExtendedMemoryBase + kExtendedMemorySize;
+	const auto error_offset = commands.Offset();
+	const auto map = commands.Find<int(KYTY_SYSV_ABI*)(void*, uint64_t, uint64_t, int32_t, int32_t)>("JEVYGhDc97M");
+	CheckOk(test, map(commands.header.data(), outside, SceKernelPageSize, SceKernelMtypeC, SceKernelProtCpuRead), "append map");
+	for (int i = 0; i < 66; ++i) {
+		testing::internal::CaptureStderr();
+		const auto result = commands.Submit();
+		auto log = testing::internal::GetCapturedStderr();
+		std::erase(log, '\r');
+		Check(test, result.result == Libs::LibKernel::KERNEL_ERROR_EINVAL && result.error_offset == error_offset,
+		      "execution failure result or offset changed");
+		const auto expected = fmt::format("[amm] command failed: kind=0 va=0x{:016x} dmem=0x0000000000000000 "
+		                                  "size=0x{:016x} type={} prot=0x{:08x} result=0x{:08x}\n",
+		                                  outside, SceKernelPageSize, SceKernelMtypeC, SceKernelProtCpuRead,
+		                                  static_cast<uint32_t>(result.result));
+		Check(test, log == (i < 64 ? expected : ""), "unexpected stderr on failure " + std::to_string(i + 1) + ": " + log);
+	}
+	std::printf("[host]    %-48s ok\n", test);
+}
+
 void TestAmmMapAsPrt() {
 	using namespace Libs::LibKernel::Memory;
 	const char*        test     = "AmmMapAsPrt";
@@ -6182,6 +6217,10 @@ int main(int argc, char** argv) {
 		return RunTrinityTests();
 	}
 	InitSubsystems();
+	if (argc == 2 && std::strcmp(argv[1], "--amm-submit-stderr-only") == 0) {
+		RunTest(TestAmmSubmitFailureStderr);
+		return g_failed_tests == 0 ? 0 : 1;
+	}
 	if (argc == 2 && std::strcmp(argv[1], "--memory-bottlenecks-only") == 0) {
 		RunTest(TestFlexibleZeroingTracksBackingLifetime);
 		RunTest(TestFlexibleMemoryReuseIsZeroFilled);

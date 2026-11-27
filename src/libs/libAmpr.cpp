@@ -16,6 +16,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -24,7 +25,6 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
-#include <atomic>
 #include <cinttypes>
 #include <iterator>
 #include <variant>
@@ -1120,6 +1120,21 @@ static int ExecuteCommand(const CommandBufferState::Command& entry) {
 		}
 
 		if (result != OK) {
+			// Host diagnostic from mn3ema/KytyPS5-Frank@88a5c64371 (Mahmoud Neama, Claude Opus 5.5).
+			// Claim a slot without wrapping or consuming any more once the budget is exhausted.
+			static std::atomic<unsigned> remaining {64};
+			auto slots = remaining.load(std::memory_order_relaxed);
+			while (slots != 0) {
+				if (remaining.compare_exchange_weak(slots, slots - 1, std::memory_order_relaxed)) {
+					std::fprintf(stderr, "[amm] command failed: kind=%u va=0x%016" PRIx64
+					             " dmem=0x%016" PRIx64 " size=0x%016" PRIx64 " type=%" PRId32
+					             " prot=0x%08" PRIx32 " result=0x%08" PRIx32 "\n",
+					             static_cast<uint32_t>(command.kind), command.va, command.dmem_offset,
+					             command.size, command.type, static_cast<uint32_t>(command.prot),
+					             static_cast<uint32_t>(result));
+					break;
+				}
+			}
 			LOGF("\tAMM submit command failed: kind=%u va=0x%016" PRIx64 " dmem=0x%016" PRIx64
 			     " size=0x%016" PRIx64 " type=%" PRId32 " prot=0x%08" PRIx32 " result=0x%08" PRIx32
 			     "\n",
